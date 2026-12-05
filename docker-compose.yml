@@ -1,0 +1,125 @@
+services:
+  gateway:
+    build: ./gateway
+    ports:
+      - "8080:80"     # HTTP
+      - "8443:443"    # HTTPS (самоподписанный сертификат)
+    depends_on:
+      - catalog-service
+      - booking-service
+      - notifications-service
+    networks:
+      - app-net
+
+  catalog-service:
+    build: ./catalog-service
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - POSTGRES_SERVER=db
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=app
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db-password
+      - REDIS_URL=redis:6379
+      - ADMIN_KEY=${ADMIN_KEY:-admin123}
+    secrets:
+      - db-password
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - app-net
+
+  booking-service:
+    build: ./booking-service
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - POSTGRES_SERVER=db
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=app
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db-password
+      - REDIS_URL=redis:6379
+      - CATALOG_URL=http://catalog-service:8080
+      - NOTIFICATIONS_URL=http://notifications-service:8080
+      - PAYMENT_URL=http://payment-service:8080
+      - ADMIN_KEY=${ADMIN_KEY:-admin123}
+    secrets:
+      - db-password
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+      notifications-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+    networks:
+      - app-net
+
+  notifications-service:
+    build: ./notifications-service
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - MAIL_FROM=rental@catamarans.local
+      - ADMIN_KEY=${ADMIN_KEY:-admin123}
+    depends_on:
+      mailpit:
+        condition: service_started
+    networks:
+      - app-net
+
+  payment-service:
+    build: ./payment-service
+    environment:
+      - ASPNETCORE_URLS=http://+:8080
+    networks:
+      - app-net
+
+  # Внешний почтовый сервис (SMTP-ловушка): письма видны в веб-интерфейсе http://localhost:8025
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "8025:8025"
+    networks:
+      - app-net
+
+  redis:
+    image: redis:7-alpine
+    networks:
+      - app-net
+
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=app
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db-password
+    secrets:
+      - db-password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - app-net
+
+networks:
+  app-net:
+
+volumes:
+  db_data:
+
+secrets:
+  db-password:
+    file: ./db-password.txt

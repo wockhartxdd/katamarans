@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Аренда катамаранов</title>
+<style>
+  [hidden] { display:none !important; }
+  :root { --bg:#f3f8fc; --card:#fff; --text:#12263a; --muted:#5b7186; --accent:#1565c0; --ok:#2e7d32; --warn:#c62828; --line:#dbe6f0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1a26; --card:#162636; --text:#e6eef6; --muted:#93a9bd; --accent:#64b5f6; --ok:#81c784; --warn:#ef9a9a; --line:#25384b; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:linear-gradient(135deg,#0d47a1,#1e88e5); color:#fff; padding:24px 20px; text-align:center; }
+  header h1 { margin:0 0 4px; font-size:1.7rem; }
+  header p { margin:0 0 14px; opacity:.85; }
+  .modes button { background:rgba(255,255,255,.18); color:#fff; border:1px solid rgba(255,255,255,.5); margin:0 4px; }
+  .modes button.on { background:#fff; color:#0d47a1; }
+  main { max-width:1000px; margin:0 auto; padding:20px; }
+  h2 { margin:28px 0 10px; font-size:1.2rem; }
+  form, .panel { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; background:var(--card); padding:16px; border-radius:12px; border:1px solid var(--line); align-items:center; }
+  input, select, button { font:inherit; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  button { background:var(--accent); color:#fff; border:0; cursor:pointer; }
+  button:hover { filter:brightness(1.1); }
+  label.chk { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:.9rem; }
+  label.chk input { width:auto; }
+  #msg { min-height:1.4em; margin:10px 2px; color:var(--warn); font-weight:600; }
+  #ok { color:var(--ok); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card h3 { margin:0 0 6px; }
+  .row { color:var(--muted); font-size:.95rem; margin:2px 0; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.8rem; color:#fff; background:var(--muted); margin-top:4px; }
+  .badge.available, .badge.confirmed, .badge.paid { background:var(--ok); }
+  .badge.maintenance, .badge.cancelled, .badge.payment_failed { background:var(--warn); }
+  .actions { margin-top:12px; display:flex; gap:8px; }
+  .actions button { flex:1; padding:6px; font-size:.85rem; }
+  .del { background:transparent !important; color:var(--warn) !important; border:1px solid var(--warn) !important; }
+  .empty { text-align:center; color:var(--muted); padding:24px 0; grid-column:1/-1; }
+  .tag { font-size:.75rem; color:var(--muted); font-weight:400; }
+  #busy { grid-column:1/-1; color:var(--muted); font-size:.9rem; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>⛵ Аренда катамаранов</h1>
+  <p>Gateway → Catalog · Booking · Payment · Notifications → PostgreSQL · Redis</p>
+  <div class="modes">
+    <button id="mClient" class="on">Клиент</button>
+    <button id="mAdmin">Администратор</button>
+  </div>
+</header>
+<main>
+  <div id="msg"></div>
+
+  <form id="flogin" hidden>
+    <input id="akey" type="password" placeholder="Ключ администратора" required>
+    <button type="submit">Войти</button>
+  </form>
+
+  <h2>Каталог <span class="tag">Catalog Service · кэш Redis</span></h2>
+  <form id="fc" class="adm" hidden>
+    <input id="name" placeholder="Название" required>
+    <input id="cap" type="number" min="1" placeholder="Вместимость" required>
+    <input id="price" type="number" min="0" step="0.01" placeholder="Цена / час" required>
+    <button type="submit">Добавить катамаран</button>
+  </form>
+  <div id="cats" class="grid" style="margin-top:14px"></div>
+
+  <h2>Забронировать <span class="tag">Booking Service · оплата · e-mail</span></h2>
+  <form id="fb">
+    <select id="bcat" required></select>
+    <input id="bname" placeholder="Ваше имя" required>
+    <input id="bmail" type="email" placeholder="E-mail для подтверждения" required>
+    <input id="bstart" type="datetime-local" required>
+    <input id="bhours" type="number" min="1" max="24" value="2" required>
+    <label class="chk"><input id="bfail" type="checkbox"> эмулировать отказ оплаты</label>
+    <button type="submit">Оплатить и забронировать</button>
+    <div id="busy"></div>
+  </form>
+
+  <h2 id="bTitle">Мои брони <span class="tag">Booking Service</span></h2>
+  <form id="fl" class="cli">
+    <input id="lname" placeholder="Имя, на которое оформлена бронь" required>
+    <button type="submit">Показать мои брони</button>
+  </form>
+  <div id="books" class="grid" style="margin-top:14px"></div>
+
+  <section class="adm" hidden>
+    <h2>Уведомления <span class="tag">Notifications Service</span></h2>
+    <p class="row">Письма клиентам: <a id="mailLink" target="_blank" rel="noopener">открыть почтовый ящик (Mailpit)</a></p>
+    <div id="notes" class="grid"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let adminKey = "";
+try { adminKey = sessionStorage.getItem("adminKey") || ""; } catch (e) {}
+const isAdmin = () => !!adminKey;
+
+function say(t, good) { const m = $("msg"); m.textContent = t || ""; m.style.color = good ? "var(--ok)" : "var(--warn)"; }
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function empty(box, text) { box.replaceChildren(el("div", text, "empty")); }
+const fmt = s => new Date(s).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
+const json = body => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function api(url, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (adminKey) headers["X-Admin-Key"] = adminKey;
+  const r = await fetch(url, { ...opts, headers });
+  if (!r.ok) {
+    let t = "";
+    try { const j = await r.json(); t = j.error || JSON.stringify(j); } catch (e) {}
+    throw new Error(t || ("Ошибка " + r.status));
+  }
+  return r;
+}
+
+function applyMode() {
+  const admin = isAdmin();
+  document.querySelectorAll(".adm").forEach(e => e.hidden = !admin);
+  document.querySelectorAll(".cli").forEach(e => e.hidden = admin);
+  $("mAdmin").classList.toggle("on", admin);
+  $("mClient").classList.toggle("on", !admin);
+  $("bTitle").firstChild.textContent = admin ? "Все брони " : "Мои брони ";
+  $("mailLink").href = location.protocol + "//" + location.hostname + ":8025";
+}
+
+$("mClient").onclick = () => { adminKey = ""; try { sessionStorage.removeItem("adminKey"); } catch (e) {} $("flogin").hidden = true; say(""); applyMode(); loadAll(); };
+$("mAdmin").onclick = () => { if (!isAdmin()) $("flogin").hidden = false; };
+$("flogin").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  adminKey = $("akey").value;
+  try {
+    await api("/notifications");            // защищённый адрес: 200 только с верным ключом
+    try { sessionStorage.setItem("adminKey", adminKey); } catch (e) {}
+    $("flogin").hidden = true; $("akey").value = ""; say("");
+    applyMode(); loadAll();
+  } catch (e) { adminKey = ""; say("Неверный ключ администратора"); }
+});
+
+async function loadCats() {
+  const items = await (await api("/catamarans")).json();
+  const box = $("cats");
+  box.replaceChildren();
+  if (!items.length) empty(box, "Пока нет катамаранов" + (isAdmin() ? " — добавьте первый" : ""));
+  for (const c of items) {
+    const card = el("div", undefined, "card");
+    const a = el("div", undefined, "actions");
+    if (isAdmin()) {
+      const tg = el("button", c.status === "available" ? "На обслуживание" : "Вернуть в парк");
+      tg.onclick = () => run(() => api("/catamarans/" + c.id, { method: "PUT", ...json({ ...c, status: c.status === "available" ? "maintenance" : "available" }) }));
+      const dl = el("button", "Удалить", "del");
+      dl.onclick = () => run(() => api("/catamarans/" + c.id, { method: "DELETE" }));
+      a.append(tg, dl);
+    } else if (c.status === "available") {
+      const pick = el("button", "Выбрать");
+      pick.onclick = () => { $("bcat").value = c.id; loadBusy(); $("fb").scrollIntoView({ behavior: "smooth" }); };
+      a.append(pick);
+    }
+    card.append(el("h3", c.name), el("div", "Вместимость: " + c.capacity + " чел.", "row"),
+      el("div", "Цена: " + c.pricePerHour + " ₽/час", "row"), el("span", c.status, "badge " + c.status), a);
+    box.append(card);
+  }
+  const sel = $("bcat"), prev = sel.value;
+  sel.replaceChildren();
+  for (const c of items.filter(x => x.status === "available")) {
+    const o = el("option", c.name + " — " + c.pricePerHour + " ₽/ч"); o.value = c.id; sel.append(o);
+  }
+  if (!sel.options.length) { const o = el("option", "Нет доступных катамаранов"); o.value = ""; sel.append(o); }
+  else if (prev) sel.value = prev;
+  loadBusy();
+}
+
+async function loadBusy() {
+  const box = $("busy"), id = $("bcat").value;
+  box.textContent = "";
+  if (!id) return;
+  try {
+    const busy = await (await api("/availability/" + id)).json();
+    box.textContent = busy.length
+      ? "Занято: " + busy.map(b => fmt(b.start) + " – " + fmt(b.end)).join("; ")
+      : "Все ближайшие слоты свободны";
+  } catch (e) {}
+}
+
+async function loadBooks() {
+  const box = $("books");
+  let url = "/bookings", name = "";
+  if (!isAdmin()) {
+    name = $("lname").value.trim();
+    if (!name) { empty(box, "Введите имя, чтобы увидеть свои брони"); return; }
+    url += "?customer=" + encodeURIComponent(name);
+  }
+  const items = await (await api(url)).json();
+  box.replaceChildren();
+  if (!items.length) empty(box, "Броней пока нет");
+  for (const b of items) {
+    const card = el("div", undefined, "card");
+    card.append(el("h3", "Бронь №" + b.id), el("div", "Катамаран №" + b.catamaranId, "row"),
+      el("div", fmt(b.startTime) + " – " + fmt(b.endTime), "row"),
+      el("div", b.customerName + " · " + b.totalPrice + " ₽", "row"),
+      el("span", b.status, "badge " + b.status), document.createTextNode(" "), el("span", "оплата: " + b.paymentStatus, "badge " + b.paymentStatus));
+    if (b.status === "confirmed") {
+      const a = el("div", undefined, "actions");
+      const cx = el("button", "Отменить бронь", "del");
+      cx.onclick = () => run(() => api("/bookings/" + b.id + "?customer=" + encodeURIComponent(b.customerName), { method: "DELETE" }));
+      a.append(cx); card.append(a);
+    }
+    box.append(card);
+  }
+}
+
+async function loadNotes() {
+  if (!isAdmin()) return;
+  const items = await (await api("/notifications")).json();
+  const box = $("notes");
+  box.replaceChildren();
+  if (!items.length) empty(box, "Уведомлений пока нет");
+  for (const n of items) {
+    const card = el("div", undefined, "card");
+    card.append(el("h3", "✉ " + n.customerName), el("div", n.customerEmail || "—", "row"), el("div", n.message, "row"),
+      el("span", n.emailSent ? "письмо отправлено" : "письмо не отправлено", "badge " + (n.emailSent ? "paid" : "payment_failed")));
+    box.append(card);
+  }
+}
+
+async function loadAll() {
+  try { await Promise.all([loadCats(), loadBooks(), loadNotes()]); }
+  catch (e) { say(e.message); }
+}
+async function run(fn, okText) { try { await fn(); say(okText || "", !!okText); } catch (e) { say(e.message); } loadAll(); }
+
+$("fc").addEventListener("submit", ev => {
+  ev.preventDefault();
+  run(async () => {
+    await api("/catamarans", { method: "POST", ...json({ name: $("name").value.trim(), capacity: +$("cap").value, pricePerHour: +$("price").value, status: "available" }) });
+    $("fc").reset();
+  });
+});
+$("fb").addEventListener("submit", ev => {
+  ev.preventDefault();
+  run(async () => {
+    if (!$("bcat").value) throw new Error("Нет доступных катамаранов");
+    const name = $("bname").value.trim();
+    await api("/bookings", { method: "POST", ...json({
+      catamaranId: +$("bcat").value, customerName: name, customerEmail: $("bmail").value.trim(),
+      startTime: new Date($("bstart").value).toISOString(), hours: +$("bhours").value,
+      paymentCard: $("bfail").checked ? "0000" : "4242" }) });
+    $("lname").value = name; $("bfail").checked = false;
+  }, "Бронь оплачена и подтверждена, письмо отправлено");
+});
+$("fl").addEventListener("submit", ev => { ev.preventDefault(); loadAll(); });
+$("bcat").addEventListener("change", loadBusy);
+
+(function init() {
+  const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  $("bstart").value = d.toISOString().slice(0, 16);
+  applyMode();
+  if (isAdmin()) api("/notifications").catch(() => { adminKey = ""; applyMode(); }).finally(loadAll);
+  else loadAll();
+})();
+</script>
+</body>
+</html>
