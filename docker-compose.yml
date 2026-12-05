@@ -3,7 +3,7 @@ services:
     build: ./gateway
     ports:
       - "8080:80"     # HTTP
-      - "8443:443"    # HTTPS (самоподписанный сертификат)
+      - "8443:443"    # HTTPS
     depends_on:
       - catalog-service
       - booking-service
